@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Tubes AKA - 2 Algoritma Perkalian Matriks</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 960px; margin: 20px auto; padding: 0 15px; }
+    .box { border: 1px solid #ccc; padding: 15px; margin-bottom: 18px; background: #fafafa; }
+    .row { margin-bottom: 10px; }
+    label { display: inline-block; width: 200px; font-weight: bold; font-size: 14px; }
+    select, input, button { padding: 6px 10px; font-size: 14px; margin-right: 4px; }
+    input[type="number"] { width: 120px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+    th, td { border: 1px solid #999; padding: 8px; text-align: center; }
+    th { background: #eee; }
+    #status { font-size: 13px; color: #555; margin-top: 8px; }
+  </style>
+</head>
+<body>
+
+  <h2>Perkalian Matriks: Iteratif vs Strassen</h2>
+  <p style="font-size: 14px; color: #444;">Backend: Golang | Dataset: Stanford SNAP Facebook (Maks. 4039 node)</p>
+
+  <div class="box">
+    <div class="row">
+      <label>Metode Algoritma:</label>
+      <select id="mode">
+        <option value="semua">Bandingkan Keduanya</option>
+        <option value="iteratif">Iteratif O(n^3)</option>
+        <option value="strassen">Strassen D&C O(n^2.81)</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <label>Ukuran Matriks (n):</label>
+      <input type="number" id="ukuran" value="128" min="2" max="4039" placeholder="Contoh: 128">
+      <span style="font-size: 12px; color: #666;">(Iteratif & Strassen bebas s.d. 4039)</span>
+    </div>
+
+    <div class="row">
+      <label>Skala Sumbu Y Grafik:</label>
+      <select id="skalaGrafik" onchange="render()">
+        <option value="linear" selected>Linear (ms)</option>
+        <option value="logarithmic">Logaritmik (Perjelas Perbandingan)</option>
+      </select>
+    </div>
+
+    <button onclick="ujiSatu()">Hitung</button>
+    <button onclick="ujiSemua()">Uji Otomatis (32 - 512)</button>
+    <button onclick="resetTabel()">Reset</button>
+
+    <div id="status">Status: Siap</div>
+  </div>
+
+  <div class="box">
+    <strong>Tabel Hasil Running Time (ms)</strong>
+    <table>
+      <thead>
+        <tr>
+          <th>Ukuran (n)</th>
+          <th>Padding Strassen</th>
+          <th>Edge</th>
+          <th>Iteratif (ms)</th>
+          <th>Strassen (ms)</th>
+          <th>Validasi</th>
+        </tr>
+      </thead>
+      <tbody id="tabelBody">
+        <tr><td colspan="6">Belum ada data</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="box">
+    <strong>Grafik Perbandingan Running Time (2 Algoritma)</strong>
+    <canvas id="grafik" height="115"></canvas>
+  </div>
+
+  <script>
+    let hasilList = [];
+    let sedangProses = false;
+
+    const chart = new Chart(document.getElementById('grafik').getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Iteratif Θ(n^3)',
+            data: [],
+            borderColor: 'blue',
+            tension: 0.25,
+            pointRadius: 5,
+            fill: false
+          },
+          {
+            label: 'Strassen Θ(n^2.81)',
+            data: [],
+            borderColor: 'red',
+            tension: 0.25,
+            pointRadius: 5,
+            fill: false
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        scales: {
+          x: { title: { display: true, text: 'Ukuran Matriks (n)' } },
+          y: {
+            type: 'linear',
+            title: { display: true, text: 'Waktu Eksekusi (ms)' },
+            beginAtZero: true
+          }
+        }
+      }
+    });
+
+    async function ambilDariGo(n, mode) {
+      document.getElementById('status').innerText = 'Status: Menghitung n = ' + n + ' di Go...';
+      try {
+        const res = await fetch('/hitung?n=' + n + '&mode=' + mode + '&t=' + Date.now());
+        if (!res.ok) {
+          alert('Ukuran n harus antara 2 sampai 4039');
+          document.getElementById('status').innerText = 'Status: Input tidak valid.';
+          return;
+        }
+        const data = await res.json();
+
+        if (mode !== 'semua') {
+          if (mode !== 'iteratif') data.iter = null;
+          if (mode !== 'strassen') data.stras = null;
+        }
+
+        const idx = hasilList.findIndex(x => x.n === n);
+        if (idx !== -1) {
+          if (data.iter === null) data.iter = hasilList[idx].iter;
+          if (data.stras === null) data.stras = hasilList[idx].stras;
+          hasilList[idx] = data;
+        } else {
+          hasilList.push(data);
+        }
+
+        hasilList.sort((a, b) => a.n - b.n);
+        render();
+        document.getElementById('status').innerText = 'Status: Selesai n = ' + n;
+      } catch (err) {
+        document.getElementById('status').innerText = 'Status: Gagal terhubung ke server Go.';
+      }
+    }
+
+    async function ujiSatu() {
+      if (sedangProses) return;
+      const n = parseInt(document.getElementById('ukuran').value);
+      if (isNaN(n) || n < 2 || n > 4039) {
+        alert('Masukkan angka n antara 2 sampai 4039!');
+        return;
+      }
+      sedangProses = true;
+      const mode = document.getElementById('mode').value;
+      await ambilDariGo(n, mode);
+      sedangProses = false;
+    }
+
+    async function ujiSemua() {
+      if (sedangProses) return;
+      sedangProses = true;
+      const mode = document.getElementById('mode').value;
+      const listN = [32, 64, 128, 256, 384, 512];
+      for (const n of listN) {
+        await ambilDariGo(n, mode);
+      }
+      document.getElementById('status').innerText = 'Status: Uji otomatis selesai.';
+      sedangProses = false;
+    }
+
+    function render() {
+      const tbody = document.getElementById('tabelBody');
+      const tipeSkala = document.getElementById('skalaGrafik').value;
+
+      if (hasilList.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6">Belum ada data</td></tr>';
+      } else {
+        tbody.innerHTML = hasilList.map(d => `
+          <tr>
+            <td>${d.n} x ${d.n}</td>
+            <td>${d.padded} x ${d.padded}</td>
+            <td>${d.edge}</td>
+            <td>${d.iter !== null ? d.iter.toFixed(4) : '-'}</td>
+            <td>${d.stras !== null ? d.stras.toFixed(4) : '-'}</td>
+            <td>${d.status}</td>
+          </tr>
+        `).join('');
+      }
+
+      chart.options.scales.y.type = tipeSkala;
+      chart.data.labels = hasilList.map(d => d.n);
+      chart.data.datasets[0].data = hasilList.map(d => (tipeSkala === 'logarithmic' && d.iter === 0) ? 0.0001 : d.iter);
+      chart.data.datasets[1].data = hasilList.map(d => (tipeSkala === 'logarithmic' && d.stras === 0) ? 0.0001 : d.stras);
+      chart.update();
+    }
+
+    function resetTabel() {
+      if (sedangProses) return;
+      hasilList = [];
+      render();
+      document.getElementById('status').innerText = 'Status: Data di-reset.';
+    }
+  </script>
+</body>
+</html>
